@@ -33,7 +33,9 @@
           {
             "id": "official.the-world.open-panel",
             "title": "打开 The World 面板",
-            "icon": "image"
+            "icon": "image",
+            "appearance": "orb",
+            "customIcon": true
           }
         ],
         "renderers": [
@@ -51,7 +53,8 @@
             "surface": "shell.focus-surface",
             "instanceScope": "workspace",
             "adapter": "shadow",
-            "fallback": "hidden"
+            "fallback": "hidden",
+            "presentation": "overlay"
           }
         ],
         "actions": [

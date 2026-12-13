@@ -999,7 +999,7 @@ function createToggleButtons(doc = document) {
   }
   function reconcile() {
     for (const [host] of instances) if (!host.isConnected) instances.delete(host);
-    for (const host of doc.querySelectorAll("[data-the-world-toggle]")) {
+    for (const host of doc.querySelectorAll('[data-loom-action-icon="official.the-world.open-panel"], [data-the-world-toggle]')) {
       if (instances.has(host)) continue;
       const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
       const style = doc.createElement("style");
@@ -1217,7 +1217,8 @@ ${weatherEffectsCss}` : BACKGROUND_HOST_CSS;
       surface: "shell.focus-surface",
       instanceScope: "workspace",
       adapter: "shadow",
-      fallback: "hidden"
+      fallback: "hidden",
+      presentation: "overlay"
     }, {
       mount(root, rendererContext) {
         return mountTheWorldPanel(root, { target, close: rendererContext.close }, {

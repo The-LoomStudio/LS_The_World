@@ -197,6 +197,7 @@ export function activate(context) {
       instanceScope: 'workspace',
       adapter: 'shadow',
       fallback: 'hidden',
+      presentation: 'overlay',
     }, {
       mount(root, rendererContext) {
         return mountTheWorldPanel(root, { target, close: rendererContext.close }, {
