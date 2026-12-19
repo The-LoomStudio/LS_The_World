@@ -1,18 +1,64 @@
 import {
-  applyJsonPatch, applyMutation, isRecord, mutationPatch, patchStateOperations,
-  projectCurrentWorld, requiredString, upgradeLegacyWorld, validateWorldRoot, worldInitialComponents,
+  applyJsonPatch, applyMutation, formatWorldHud, isRecord, mutationPatch, patchStateOperations,
+  projectCurrentWorldTolerant, requiredString, upgradeLegacyWorld, validateWorldRoot, worldInitialComponents,
 } from '../world-state.js'
+
+const availabilitySchema = {
+  type: 'object',
+  properties: {
+    status: { enum: ['available', 'missing', 'revoked'] },
+    observedAt: { type: 'string', minLength: 1 },
+    reason: { type: 'string' },
+  },
+  required: ['status'],
+  additionalProperties: false,
+}
+
+const resourceRefSchema = {
+  type: 'object',
+  properties: {
+    id: { type: 'string', minLength: 1 },
+    kind: { enum: ['asset', 'prompt-resource'] },
+    role: { enum: ['image', 'audio', 'map', 'background', 'other'] },
+    label: { type: 'string' },
+    availability: availabilitySchema,
+  },
+  required: ['id', 'kind', 'role', 'availability'],
+  additionalProperties: false,
+}
 
 const componentSchemas = {
   world: { type: 'object', properties: { currentSceneId: { type: ['string', 'null'], minLength: 1 } }, additionalProperties: false },
   place: { type: 'object', properties: {
     name: { type: 'string', minLength: 1 }, description: { type: 'string' }, parentPlaceId: { type: 'string', minLength: 1 },
-    connections: { type: 'array' }, position: { type: 'object' }, facts: { type: 'object' }, resources: { type: 'array' },
-  }, additionalProperties: false },
+    connections: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          toPlaceId: { type: 'string', minLength: 1 },
+          relation: { enum: ['adjacent', 'contains', 'exits', 'custom'] },
+          label: { type: 'string' },
+          bidirectional: { type: 'boolean' },
+        },
+        required: ['toPlaceId', 'relation'],
+        additionalProperties: false,
+      },
+    },
+    position: {
+      type: 'object',
+      properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' }, space: { type: 'string' } },
+      required: ['x', 'y'],
+      additionalProperties: false,
+    },
+    facts: { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } },
+    resources: { type: 'array', items: resourceRefSchema },
+  }, required: ['name'], additionalProperties: false },
   scene: { type: 'object', properties: {
     name: { type: 'string', minLength: 1 }, description: { type: 'string' }, placeId: { type: 'string', minLength: 1 },
-    participantEntityIds: { type: 'array', items: { type: 'string' } }, resources: { type: 'array' },
-  }, additionalProperties: false },
+    participantEntityIds: { type: 'array', items: { type: 'string', minLength: 1 } },
+    resources: { type: 'array', items: resourceRefSchema },
+  }, required: ['name'], additionalProperties: false },
   worldTime: { type: 'object', properties: {
     value: { type: 'object', properties: {
       calendarId: { type: ['string', 'null'], minLength: 1 }, year: { type: ['integer', 'null'] },
@@ -20,19 +66,51 @@ const componentSchemas = {
       hour: { type: ['integer', 'null'], minimum: 0, maximum: 23 }, minute: { type: ['integer', 'null'], minimum: 0, maximum: 59 },
       second: { type: 'integer', minimum: 0, maximum: 59 }, millisecond: { type: 'integer', minimum: 0, maximum: 999 },
     }, required: ['calendarId', 'year', 'month', 'day', 'hour', 'minute'], additionalProperties: false }, timeZone: { type: 'string' }, paused: { type: 'boolean' },
-  }, additionalProperties: false },
+  }, required: ['value'], additionalProperties: false },
   calendar: { type: 'object', properties: {
-    id: { type: ['string', 'null'] }, name: { type: ['string', 'null'] }, months: { type: ['array', 'null'] }, weekdays: { type: 'array' },
-    weekStartsOn: { type: 'integer' }, eras: { type: 'array' },
-  }, additionalProperties: false },
+    id: { type: ['string', 'null'], minLength: 1 },
+    name: { type: ['string', 'null'], minLength: 1 },
+    months: {
+      type: ['array', 'null'],
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string', minLength: 1 },
+          name: { type: 'string', minLength: 1 },
+          days: { type: 'integer', minimum: 1 },
+        },
+        required: ['id', 'name', 'days'],
+        additionalProperties: false,
+      },
+    },
+    weekdays: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'string', minLength: 1 }, name: { type: 'string', minLength: 1 } },
+        required: ['id', 'name'],
+        additionalProperties: false,
+      },
+    },
+    weekStartsOn: { type: 'integer', minimum: 0 },
+    eras: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { id: { type: 'string', minLength: 1 }, name: { type: 'string', minLength: 1 }, startsAtYear: { type: 'integer' } },
+        required: ['id', 'name', 'startsAtYear'],
+        additionalProperties: false,
+      },
+    },
+  }, required: ['id', 'name', 'months'], additionalProperties: false },
   weather: { type: 'object', properties: {
     kind: { enum: [null, 'clear', 'rain', 'snow', 'storm', 'fog', 'custom'] }, label: { type: ['string', 'null'] },
     intensity: { type: ['number', 'null'], minimum: 0, maximum: 1 }, startedAt: { type: 'string' },
-  }, additionalProperties: false },
+  }, required: ['kind'], additionalProperties: false },
   background: { type: 'object', properties: {
-    id: { type: 'string' }, asset: { type: 'object' }, name: { type: 'string' }, description: { type: 'string' },
-    source: { type: 'string' }, availability: { type: 'object' },
-  }, additionalProperties: false },
+    id: { type: 'string', minLength: 1 }, asset: resourceRefSchema, name: { type: 'string', minLength: 1 },
+    description: { type: 'string' }, source: { type: 'string', minLength: 1 }, availability: availabilitySchema,
+  }, required: ['id', 'asset', 'name', 'description', 'source', 'availability'], additionalProperties: false },
 }
 
 export function activate(context) {
@@ -51,12 +129,25 @@ export function activate(context) {
     bindings: [],
   })
 
+  context.macros?.register({
+    id: 'official.the-world.hud',
+    name: 'the_world.hud',
+    sourceLabel: 'The World',
+    resolve: macroContext => formatWorldHud(macroContext.timeline?.theWorld),
+  })
+
   const read = async (target, entityId, component) => {
     const snapshot = await context.state.read(target)
-    const root = readWorldRoot(snapshot.value)
-    const result = { target: snapshot.target, revisionId: snapshot.revisionId, createdAt: snapshot.createdAt, state: { theWorld: root } }
+    const root = readWorldRootTolerant(snapshot.value)
+    const current = projectCurrentWorldTolerant(root)
+    const result = {
+      target: snapshot.target,
+      revisionId: snapshot.revisionId,
+      createdAt: snapshot.createdAt,
+      state: { theWorld: root },
+      ...(current.diagnostics.length > 0 ? { diagnostics: current.diagnostics } : {}),
+    }
     if (entityId === undefined) {
-      const current = projectCurrentWorld(root)
       return { ...result, current: { worldId: 'world', sceneId: current.scene?.id ?? null, placeId: current.place?.id ?? null } }
     }
     const entity = Object.hasOwn(root.entities, entityId) ? root.entities[entityId] : null
@@ -156,6 +247,13 @@ function toolTarget(input, invocation) {
 function readTarget(params) {
   if (!isRecord(params)) throw new Error('The World RPC requires a target')
   return { scope: 'timeline', timelineId: requiredString(params.timelineId, 'timelineId'), branchId: requiredString(params.branchId, 'branchId') }
+}
+
+function readWorldRootTolerant(value) {
+  if (!isRecord(value) || !isRecord(value.theWorld)) throw new Error('The World State is missing at this checkpoint; explicitly initialize it before use')
+  if (Object.hasOwn(value.theWorld, 'schemaVersion')) throw new Error('The World legacy State requires preview and explicit upgrade before use')
+  if (!isRecord(value.theWorld.entities)) throw new Error('The World State root is invalid')
+  return value.theWorld
 }
 
 function readWorldRoot(value) {

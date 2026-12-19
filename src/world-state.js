@@ -112,7 +112,9 @@ function validateComponent(component, value) {
     if ((value.id !== null && !nonEmpty(value.id)) || (value.name !== null && !nonEmpty(value.name))
       || (value.months !== null && (!Array.isArray(value.months) || !value.months.length
       || value.months.some(month => !isRecord(month) || !nonEmpty(month.id) || !nonEmpty(month.name) || !Number.isInteger(month.days) || month.days < 1)
-      || new Set(value.months.map(month => month.id)).size !== value.months.length))) throw new Error('The World calendar component is invalid')
+      || new Set(value.months.map(month => month.id)).size !== value.months.length))) {
+      throw new Error('The World calendar component is invalid: each month requires non-empty unique "id", "name", and integer "days" >= 1')
+    }
     if (value.weekdays !== undefined && (!Array.isArray(value.weekdays) || !value.weekdays.length
       || value.weekdays.some(day => !isRecord(day) || !nonEmpty(day.id) || !nonEmpty(day.name))
       || new Set(value.weekdays.map(day => day.id)).size !== value.weekdays.length)) throw new Error('The World calendar weekdays are invalid')
@@ -144,7 +146,9 @@ function validateAvailability(value) {
 }
 
 export function applyJsonPatch(snapshot, patch) {
-  validateWorldRoot(snapshot)
+  if (!isRecord(snapshot) || !isRecord(snapshot.entities)) {
+    throw new Error('The World state root must contain an entities object')
+  }
   const next = structuredClone(snapshot)
   for (const operation of parsePatch(patch)) {
     let target = next
@@ -215,6 +219,131 @@ export function projectCurrentWorld(snapshot) {
     weather: (scene?.components.weather ?? world.components.weather)?.kind == null ? undefined : scene?.components.weather ?? world.components.weather,
     background: scene?.components.background ?? world.components.background,
   }
+}
+
+export function projectCurrentWorldTolerant(snapshot) {
+  const diagnostics = []
+  if (!isRecord(snapshot) || !isRecord(snapshot.entities)) {
+    return { diagnostics: ['The World State root is missing or invalid'] }
+  }
+  const entities = snapshot.entities
+  const worldEntity = isRecord(entities.world) && isRecord(entities.world.components) ? entities.world : undefined
+  if (!worldEntity) {
+    return { diagnostics: ['The World fixed world entity is missing'] }
+  }
+
+  const checkComponent = (entityId, componentKey, value) => {
+    if (value === undefined) return undefined
+    try {
+      validateComponent(componentKey, value)
+      return value
+    } catch (error) {
+      diagnostics.push(`${entityId}.${componentKey}: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
+  }
+
+  const worldComp = checkComponent('world', 'world', worldEntity.components.world)
+  const worldTimeComp = checkComponent('world', 'worldTime', worldEntity.components.worldTime)
+  checkComponent('world', 'calendar', worldEntity.components.calendar)
+  const worldWeatherComp = checkComponent('world', 'weather', worldEntity.components.weather)
+  const worldBgComp = checkComponent('world', 'background', worldEntity.components.background)
+
+  const sceneId = typeof worldComp?.currentSceneId === 'string' && nonEmpty(worldComp.currentSceneId) ? worldComp.currentSceneId : undefined
+  const rawScene = sceneId && Object.hasOwn(entities, sceneId) && isRecord(entities[sceneId]) && isRecord(entities[sceneId].components)
+    ? entities[sceneId]
+    : undefined
+  const validSceneComp = rawScene ? checkComponent(sceneId, 'scene', rawScene.components.scene) : undefined
+  if (sceneId && !validSceneComp) diagnostics.push(`world.currentSceneId: referenced scene "${sceneId}" is missing or invalid`)
+
+  const sceneWeatherComp = rawScene ? checkComponent(sceneId, 'weather', rawScene.components.weather) : undefined
+  const sceneBgComp = rawScene ? checkComponent(sceneId, 'background', rawScene.components.background) : undefined
+
+  const placeId = typeof validSceneComp?.placeId === 'string' && nonEmpty(validSceneComp.placeId) ? validSceneComp.placeId : undefined
+  const rawPlace = placeId && Object.hasOwn(entities, placeId) && isRecord(entities[placeId]) && isRecord(entities[placeId].components)
+    ? entities[placeId]
+    : undefined
+  const validPlaceComp = rawPlace ? checkComponent(placeId, 'place', rawPlace.components.place) : undefined
+  if (placeId && !validPlaceComp) diagnostics.push(`${sceneId}.placeId: referenced place "${placeId}" is missing or invalid`)
+
+  const weatherCandidate = sceneWeatherComp?.kind != null ? sceneWeatherComp : worldWeatherComp?.kind != null ? worldWeatherComp : undefined
+
+  return {
+    world: { id: 'world', ...worldEntity },
+    scene: rawScene && validSceneComp ? { id: sceneId, ...rawScene } : undefined,
+    place: rawPlace && validPlaceComp ? { id: placeId, ...rawPlace } : undefined,
+    time: worldTimeComp && isKnownWorldTime(worldTimeComp.value) ? worldTimeComp : undefined,
+    weather: weatherCandidate,
+    background: sceneBgComp ?? worldBgComp,
+    diagnostics,
+  }
+}
+
+export function formatWorldHud(snapshot) {
+  if (!isRecord(snapshot) || !isRecord(snapshot.entities)) {
+    return '[当前世界状态] 尚未初始化世界状态。'
+  }
+  const current = projectCurrentWorldTolerant(snapshot)
+  const lines = []
+
+  if (current.time?.value) {
+    const t = current.time.value
+    const hh = String(t.hour).padStart(2, '0')
+    const mm = String(t.minute).padStart(2, '0')
+    const calendarDegraded = current.diagnostics.some(item => item.includes('.calendar:'))
+    const note = calendarDegraded ? '（注：历法配置异常，暂按原始数字显示）' : ''
+    lines.push(`- 时间：第 ${t.year} 年 ${t.month} 月 ${t.day} 日 ${hh}:${mm}${note}`)
+  }
+
+  if (current.weather) {
+    const labelMap = { clear: '晴', rain: '雨', snow: '雪', storm: '雷雨', fog: '雾', custom: '自定义天气' }
+    const label = current.weather.label || labelMap[current.weather.kind] || current.weather.kind
+    const intensity = typeof current.weather.intensity === 'number' ? `（强度 ${current.weather.intensity}）` : ''
+    lines.push(`- 天气：${label}${intensity}`)
+  }
+
+  const placeChain = []
+  if (current.place) {
+    const visited = new Set([current.place.id])
+    let cursorId = current.place.id
+    while (cursorId) {
+      const entity = snapshot.entities[cursorId]
+      const placeComp = isRecord(entity?.components?.place) ? entity.components.place : undefined
+      if (!placeComp || !nonEmpty(placeComp.name)) break
+      placeChain.unshift(placeComp.name)
+      const parentId = typeof placeComp.parentPlaceId === 'string' && !visited.has(placeComp.parentPlaceId) ? placeComp.parentPlaceId : undefined
+      if (parentId) visited.add(parentId)
+      cursorId = parentId
+    }
+  }
+  const sceneName = current.scene?.components?.scene?.name
+  if (placeChain.length > 0 || sceneName) {
+    const parts = [...placeChain]
+    if (sceneName && parts.at(-1) !== sceneName) parts.push(sceneName)
+    const sceneSuffix = current.scene ? ` (${current.scene.id})` : ''
+    lines.push(`- 当前位置：${parts.join(' → ')}${sceneSuffix}`)
+  }
+
+  const connections = Array.isArray(current.place?.components?.place?.connections)
+    ? current.place.components.place.connections
+    : []
+  const adjacent = []
+  for (const conn of connections) {
+    if (!isRecord(conn) || !nonEmpty(conn.toPlaceId)) continue
+    const target = snapshot.entities[conn.toPlaceId]
+    const targetName = isRecord(target?.components?.place) && nonEmpty(target.components.place.name)
+      ? target.components.place.name
+      : conn.toPlaceId
+    adjacent.push(`${targetName} (${conn.toPlaceId})`)
+  }
+  if (adjacent.length > 0) {
+    lines.push(`- 邻接可前往：${adjacent.slice(0, 8).join('、')}`)
+  }
+
+  if (lines.length === 0) {
+    return '[当前世界状态] 尚未记录明确的时间、天气或场景位置。'
+  }
+  return `[当前世界状态]\n${lines.join('\n')}\n（日常对话直接参考以上环境；仅在跨区域探索或剧情发生明确变化时调用世界状态工具）`
 }
 
 export function upgradeLegacyWorld(root, options = {}) {

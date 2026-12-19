@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { describeWorldWeather } from './world-presentation.js'
-import { projectCurrentWorld } from '../world-state.js'
+import { projectCurrentWorldTolerant } from '../world-state.js'
 import type { WorldEntity, PlaceComponent, WorldStateSnapshot } from '../contracts.js'
 
 const css = `
@@ -157,11 +157,14 @@ function beginResize(event: React.PointerEvent<HTMLElement>, panel: HTMLElement 
 
 function StatePane(props: { result?: PanelResult; status: string; weather: ReturnType<typeof describeWorldWeather> }) {
   if (!props.result) return <p className="tw-notice" role="status">{props.status}</p>
-  const entities = Object.entries(props.result.state.theWorld.entities)
-  const current = projectCurrentWorld(props.result.state.theWorld)
+  const rawEntities = props.result.state?.theWorld?.entities
+  const entities = rawEntities && typeof rawEntities === 'object' && !Array.isArray(rawEntities) ? Object.entries(rawEntities) : []
+  const current = projectCurrentWorldTolerant(props.result.state?.theWorld)
   const scene = current.scene
+  const diagnosticText = current.diagnostics.length > 0 ? `部分组件异常（已降级展示）：${current.diagnostics.join('；')}` : ''
   return <div className="tw-state">
     {props.status ? <div className="tw-meta tw-status" role="status">{props.status}</div> : null}
+    {diagnosticText ? <div className="tw-meta tw-status" role="alert">{diagnosticText}</div> : null}
     <div className="ws-details">
       <div className="ws-weather-display">{weatherIcon(props.weather.kind)}</div>
       <div>
@@ -182,7 +185,12 @@ function StatePane(props: { result?: PanelResult; status: string; weather: Retur
 }
 function MapPane(props: { result?: PanelResult }) {
   const [selected, setSelected] = useState<string | null>(null)
-  const entries = Object.entries(props.result?.state?.theWorld?.entities || {}).filter((entry): entry is [string, WorldEntity & { components: { place: PlaceComponent } }] => Boolean(entry[1]?.components?.place))
+  const rawEntities = props.result?.state?.theWorld?.entities
+  const entityEntries = rawEntities && typeof rawEntities === 'object' && !Array.isArray(rawEntities) ? Object.entries(rawEntities) : []
+  const entries = entityEntries.filter((entry): entry is [string, WorldEntity & { components: { place: PlaceComponent } }] => {
+    const place = entry[1]?.components?.place
+    return Boolean(place && typeof place === 'object' && !Array.isArray(place) && typeof place.name === 'string')
+  })
   const mains = entries.filter(([, entity]) => !entity.components.place.parentPlaceId)
   const children = entries.filter(([, entity]) => entity.components.place.parentPlaceId)
   const selectedPlace = entries.find(([id]) => id === selected)?.[1].components.place

@@ -1,4 +1,4 @@
-import { projectCurrentWorld } from '../world-state.js'
+import { projectCurrentWorldTolerant } from '../world-state.js'
 import type { WorldStateSnapshot } from '../contracts.js'
 import { classifyWeather } from './weather-classifier.js'
 import { skyCssAt } from './sky-gradient.js'
@@ -6,7 +6,7 @@ import { skyCssAt } from './sky-gradient.js'
 const weatherLabels = { clear: '晴', rain: '雨', snow: '雪', storm: '雷雨', fog: '雾', custom: '自定义天气' }
 
 export function describeWorldWeather(root?: WorldStateSnapshot) {
-  const current = root ? projectCurrentWorld(root) : undefined
+  const current = root ? projectCurrentWorldTolerant(root) : undefined
   const weather = current?.weather
   const time = current?.time?.value
   const label = weather?.label || (weather ? weatherLabels[weather.kind] : '天气未知')

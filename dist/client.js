@@ -133,7 +133,7 @@ function createClouds3dFX(target, cloudUrl) {
   let viewport = null, world = null, bases = [], layers = [], raf = 0, elapsed = 0, last = 0, density = { count: 1, wind: 1 };
   const css2 = document.createElement("style");
   css2.textContent = `#clouds-viewport{position:absolute;inset:0;overflow:hidden;perspective:1000px;z-index:0;pointer-events:none;transform:translateZ(0);backface-visibility:hidden}#clouds-world{position:absolute;left:50%;top:50%;width:512px;height:512px;margin:-256px;transform-style:preserve-3d}#clouds-world div{transform-style:preserve-3d}.cloudBase{position:absolute;left:256px;top:256px;width:20px;height:20px;margin:-10px;transform-style:preserve-3d}.cloudLayer{position:absolute;left:50%;top:50%;width:256px;height:256px;margin:-128px;background:url('${cloudUrl}') center/contain no-repeat;backface-visibility:hidden;transform-style:flat;will-change:transform,filter;transition:filter 7s ease-in-out}`;
-  const styleRoot = target.getRootNode() instanceof ShadowRoot ? target.getRootNode() : document.head;
+  const styleRoot = typeof target?.getRootNode === "function" && typeof ShadowRoot !== "undefined" && target.getRootNode() instanceof ShadowRoot ? target.getRootNode() : document.head;
   styleRoot.append(css2);
   function frame(now) {
     if (!viewport) return;
@@ -578,7 +578,9 @@ function validateComponent(component, value) {
     optionalString(value, "timeZone");
     if (value.paused !== void 0 && typeof value.paused !== "boolean") throw new Error("The World time paused flag is invalid");
   } else if (component === "calendar") {
-    if (value.id !== null && !nonEmpty(value.id) || value.name !== null && !nonEmpty(value.name) || value.months !== null && (!Array.isArray(value.months) || !value.months.length || value.months.some((month) => !isRecord(month) || !nonEmpty(month.id) || !nonEmpty(month.name) || !Number.isInteger(month.days) || month.days < 1) || new Set(value.months.map((month) => month.id)).size !== value.months.length)) throw new Error("The World calendar component is invalid");
+    if (value.id !== null && !nonEmpty(value.id) || value.name !== null && !nonEmpty(value.name) || value.months !== null && (!Array.isArray(value.months) || !value.months.length || value.months.some((month) => !isRecord(month) || !nonEmpty(month.id) || !nonEmpty(month.name) || !Number.isInteger(month.days) || month.days < 1) || new Set(value.months.map((month) => month.id)).size !== value.months.length)) {
+      throw new Error('The World calendar component is invalid: each month requires non-empty unique "id", "name", and integer "days" >= 1');
+    }
     if (value.weekdays !== void 0 && (!Array.isArray(value.weekdays) || !value.weekdays.length || value.weekdays.some((day) => !isRecord(day) || !nonEmpty(day.id) || !nonEmpty(day.name)) || new Set(value.weekdays.map((day) => day.id)).size !== value.weekdays.length)) throw new Error("The World calendar weekdays are invalid");
     if (value.weekStartsOn !== void 0 && (!value.weekdays || !integerBetween(value.weekStartsOn, 0, value.weekdays.length - 1))) throw new Error("The World week start is invalid");
     if (value.eras !== void 0 && (!Array.isArray(value.eras) || value.eras.some((era) => !isRecord(era) || !nonEmpty(era.id) || !nonEmpty(era.name) || !Number.isInteger(era.startsAtYear)))) throw new Error("The World calendar eras are invalid");
@@ -603,19 +605,50 @@ function validateAvailability(value) {
   if (value.status !== "available" && !nonEmpty(value.observedAt)) throw new Error("The World unavailable resource requires an observation time");
   optionalString(value, "reason", true);
 }
-function projectCurrentWorld(snapshot) {
-  validateWorldRoot(snapshot);
-  const world = snapshot.entities.world;
-  const sceneId = world.components.world.currentSceneId;
-  const scene = sceneId == null ? void 0 : snapshot.entities[sceneId];
-  const placeId = scene?.components.scene?.placeId;
+function projectCurrentWorldTolerant(snapshot) {
+  const diagnostics = [];
+  if (!isRecord(snapshot) || !isRecord(snapshot.entities)) {
+    return { diagnostics: ["The World State root is missing or invalid"] };
+  }
+  const entities = snapshot.entities;
+  const worldEntity = isRecord(entities.world) && isRecord(entities.world.components) ? entities.world : void 0;
+  if (!worldEntity) {
+    return { diagnostics: ["The World fixed world entity is missing"] };
+  }
+  const checkComponent = (entityId, componentKey, value) => {
+    if (value === void 0) return void 0;
+    try {
+      validateComponent(componentKey, value);
+      return value;
+    } catch (error) {
+      diagnostics.push(`${entityId}.${componentKey}: ${error instanceof Error ? error.message : String(error)}`);
+      return void 0;
+    }
+  };
+  const worldComp = checkComponent("world", "world", worldEntity.components.world);
+  const worldTimeComp = checkComponent("world", "worldTime", worldEntity.components.worldTime);
+  checkComponent("world", "calendar", worldEntity.components.calendar);
+  const worldWeatherComp = checkComponent("world", "weather", worldEntity.components.weather);
+  const worldBgComp = checkComponent("world", "background", worldEntity.components.background);
+  const sceneId = typeof worldComp?.currentSceneId === "string" && nonEmpty(worldComp.currentSceneId) ? worldComp.currentSceneId : void 0;
+  const rawScene = sceneId && Object.hasOwn(entities, sceneId) && isRecord(entities[sceneId]) && isRecord(entities[sceneId].components) ? entities[sceneId] : void 0;
+  const validSceneComp = rawScene ? checkComponent(sceneId, "scene", rawScene.components.scene) : void 0;
+  if (sceneId && !validSceneComp) diagnostics.push(`world.currentSceneId: referenced scene "${sceneId}" is missing or invalid`);
+  const sceneWeatherComp = rawScene ? checkComponent(sceneId, "weather", rawScene.components.weather) : void 0;
+  const sceneBgComp = rawScene ? checkComponent(sceneId, "background", rawScene.components.background) : void 0;
+  const placeId = typeof validSceneComp?.placeId === "string" && nonEmpty(validSceneComp.placeId) ? validSceneComp.placeId : void 0;
+  const rawPlace = placeId && Object.hasOwn(entities, placeId) && isRecord(entities[placeId]) && isRecord(entities[placeId].components) ? entities[placeId] : void 0;
+  const validPlaceComp = rawPlace ? checkComponent(placeId, "place", rawPlace.components.place) : void 0;
+  if (placeId && !validPlaceComp) diagnostics.push(`${sceneId}.placeId: referenced place "${placeId}" is missing or invalid`);
+  const weatherCandidate = sceneWeatherComp?.kind != null ? sceneWeatherComp : worldWeatherComp?.kind != null ? worldWeatherComp : void 0;
   return {
-    world: { id: "world", ...world },
-    scene: scene === void 0 ? void 0 : { id: sceneId, ...scene },
-    place: placeId == null ? void 0 : { id: placeId, ...snapshot.entities[placeId] },
-    time: isKnownWorldTime(world.components.worldTime?.value) ? world.components.worldTime : void 0,
-    weather: (scene?.components.weather ?? world.components.weather)?.kind == null ? void 0 : scene?.components.weather ?? world.components.weather,
-    background: scene?.components.background ?? world.components.background
+    world: { id: "world", ...worldEntity },
+    scene: rawScene && validSceneComp ? { id: sceneId, ...rawScene } : void 0,
+    place: rawPlace && validPlaceComp ? { id: placeId, ...rawPlace } : void 0,
+    time: worldTimeComp && isKnownWorldTime(worldTimeComp.value) ? worldTimeComp : void 0,
+    weather: weatherCandidate,
+    background: sceneBgComp ?? worldBgComp,
+    diagnostics
   };
 }
 function isRecord(value) {
@@ -641,7 +674,7 @@ function isJsonValue(value) {
 // src/client/world-presentation.ts
 var weatherLabels = { clear: "\u6674", rain: "\u96E8", snow: "\u96EA", storm: "\u96F7\u96E8", fog: "\u96FE", custom: "\u81EA\u5B9A\u4E49\u5929\u6C14" };
 function describeWorldWeather(root) {
-  const current = root ? projectCurrentWorld(root) : void 0;
+  const current = root ? projectCurrentWorldTolerant(root) : void 0;
   const weather = current?.weather;
   const time = current?.time?.value;
   const label = weather?.label || (weather ? weatherLabels[weather.kind] : "\u5929\u6C14\u672A\u77E5");
@@ -851,11 +884,14 @@ function beginResize(event, panel, position, setSize, saveLayout) {
 }
 function StatePane(props) {
   if (!props.result) return /* @__PURE__ */ jsx("p", { className: "tw-notice", role: "status", children: props.status });
-  const entities = Object.entries(props.result.state.theWorld.entities);
-  const current = projectCurrentWorld(props.result.state.theWorld);
+  const rawEntities = props.result.state?.theWorld?.entities;
+  const entities = rawEntities && typeof rawEntities === "object" && !Array.isArray(rawEntities) ? Object.entries(rawEntities) : [];
+  const current = projectCurrentWorldTolerant(props.result.state?.theWorld);
   const scene = current.scene;
+  const diagnosticText = current.diagnostics.length > 0 ? `\u90E8\u5206\u7EC4\u4EF6\u5F02\u5E38\uFF08\u5DF2\u964D\u7EA7\u5C55\u793A\uFF09\uFF1A${current.diagnostics.join("\uFF1B")}` : "";
   return /* @__PURE__ */ jsxs("div", { className: "tw-state", children: [
     props.status ? /* @__PURE__ */ jsx("div", { className: "tw-meta tw-status", role: "status", children: props.status }) : null,
+    diagnosticText ? /* @__PURE__ */ jsx("div", { className: "tw-meta tw-status", role: "alert", children: diagnosticText }) : null,
     /* @__PURE__ */ jsxs("div", { className: "ws-details", children: [
       /* @__PURE__ */ jsx("div", { className: "ws-weather-display", children: weatherIcon(props.weather.kind) }),
       /* @__PURE__ */ jsx("div", { children: /* @__PURE__ */ jsxs("div", { className: "ws-time-display", children: [
@@ -900,7 +936,12 @@ function StatePane(props) {
 }
 function MapPane(props) {
   const [selected, setSelected] = useState(null);
-  const entries = Object.entries(props.result?.state?.theWorld?.entities || {}).filter((entry) => Boolean(entry[1]?.components?.place));
+  const rawEntities = props.result?.state?.theWorld?.entities;
+  const entityEntries = rawEntities && typeof rawEntities === "object" && !Array.isArray(rawEntities) ? Object.entries(rawEntities) : [];
+  const entries = entityEntries.filter((entry) => {
+    const place = entry[1]?.components?.place;
+    return Boolean(place && typeof place === "object" && !Array.isArray(place) && typeof place.name === "string");
+  });
   const mains = entries.filter(([, entity]) => !entity.components.place.parentPlaceId);
   const children = entries.filter(([, entity]) => entity.components.place.parentPlaceId);
   const selectedPlace = entries.find(([id]) => id === selected)?.[1].components.place;

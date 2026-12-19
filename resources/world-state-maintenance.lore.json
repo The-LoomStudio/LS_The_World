@@ -9,6 +9,21 @@
     "kind": "module",
     "children": [
       {
+        "id": "official.the-world.hud",
+        "label": "当前世界状态摘要",
+        "category": "lore",
+        "kind": "entry",
+        "enabled": true,
+        "capabilities": {
+          "activation": {
+            "kind": "always"
+          },
+          "targetAnchorId": "@lore.stable",
+          "roleHint": "system"
+        },
+        "body": "{{the_world.hud}}"
+      },
+      {
         "id": "official.the-world.maintenance.boundaries",
         "label": "事实与更新边界",
         "category": "lore",
@@ -36,7 +51,7 @@
           "targetAnchorId": "@lore.stable",
           "roleHint": "system"
         },
-        "body": "世界数据位于 State 的 theWorld.entities。实体 ID 就是集合中的键，实体只包含 components，不写 id、kind、schemaVersion、createdBy、时间戳等实体 metadata，也不创建 metadata 组件。组件模板版本由平台声明管理，组件数据不写 version。固定实体 world.components.world = {currentSceneId?:场景ID} 决定当前场景，再由 scene.placeId 指向当前地点，不能按实体顺序猜位置。当前时间只读 world.components.worldTime；天气和背景优先用当前 Scene 的组件，否则用 world 的默认组件，缺少则未知。已有实体不要因改名生成新 ID。\nplace.parentPlaceId 和 connections[].toPlaceId 必须引用现有地点，父地点不得循环。worldTime.value 保存 calendarId、year、month、day、hour、minute，必须存在同 ID 的 Calendar，month 按 months 数组从 1 计数，day 不得超过对应月份 days。不要使用系统时钟或强行套用 Gregorian。weather.kind 为 clear、rain、snow、storm、fog 或 custom。媒体保存稳定资源引用，不写任意 URL。\n更新只支持 /entities/ 子树内的 add、replace、remove，父对象必须存在；数组整体提交，不修改索引。可以同批创建实体并建立引用，最终结果必须完整有效。不删除实体，除非作者明确要求且同批修正所有内部引用。不替换整个世界根，不触碰其他扩展的数据。"
+        "body": "世界数据位于 State 的 theWorld.entities。实体 ID 就是集合中的键，实体只包含 components，不写 id、kind、schemaVersion、createdBy、时间戳等实体 metadata，也不创建 metadata 组件。组件模板版本由平台声明管理，组件数据不写 version。固定实体 world.components.world = {currentSceneId?:场景ID} 决定当前场景，再由 scene.placeId 指向当前地点，不能按实体顺序猜位置。当前时间只读 world.components.worldTime；天气和背景优先用当前 Scene 的组件，否则用 world 的默认组件，缺少则未知。已有实体不要因改名生成新 ID。\nplace 必须包含非空 name，parentPlaceId 和 connections[].toPlaceId 必须引用现有地点（每条 connection 需包含 toPlaceId 与 relation: adjacent|contains|exits|custom），父地点不得循环。scene 必须包含非空 name。calendar.months 每项都必须包含唯一非空字符串 id、非空 name 和正整数 days（例如 [{\"id\":\"m1\",\"name\":\"一月\",\"days\":31}]）；weekdays 每项需包含唯一非空 id 与 name。worldTime.value 保存 calendarId、year、month、day、hour、minute，必须存在同 ID 的 Calendar，month 按 months 数组从 1 计数，day 不得超过对应月份 days。不要使用系统时钟或强行套用 Gregorian。weather.kind 为 clear、rain、snow、storm、fog 或 custom，intensity 为 0 到 1 的数字。媒体保存稳定资源引用，不写任意 URL。\n更新只支持 /entities/ 子树内的 add、replace、remove，父对象必须存在；数组整体提交，不修改索引。可以同批创建实体并建立引用，最终结果必须完整有效。不删除实体，除非作者明确要求且同批修正所有内部引用。不替换整个世界根，不触碰其他扩展的数据。"
       },
       {
         "id": "official.the-world.maintenance.example",

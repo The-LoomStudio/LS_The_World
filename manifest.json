@@ -1,5 +1,5 @@
 {
-  "manifestVersion": 2,
+  "manifestVersion": 3,
   "id": "official.the-world",
   "participation": "timeline",
   "version": "0.1.4",
@@ -74,7 +74,8 @@
       "capabilities": {
         "state.read": true,
         "state.write": true,
-        "state.contribute": true
+        "state.contribute": true,
+        "macros.provide": true
       },
       "contributes": {
         "rpc": [
